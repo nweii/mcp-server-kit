@@ -5,8 +5,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createAuditLog } from '../src/index.js';
-import type { ToolResult } from '../src/index.js';
+import { createAuditLog, runAsCaller } from '../src/index.js';
+import type { AuditLogMode, ToolResult } from '../src/index.js';
 
 const REDACTED = ['content', 'value', 'template', 'find', 'fields'];
 const dirs: Array<string> = [];
@@ -130,16 +130,16 @@ describe('enabled / suppressWrites gates', () => {
   });
 });
 
-describe('registerLogged', () => {
-  // A minimal stand-in for McpServer.registerTool: captures the wrapped handler so the test can call it.
-  function fakeServer() {
-    let wrapped: ((args: unknown) => Promise<ToolResult>) | undefined;
-    return {
-      server: { registerTool: (_name: string, _def: unknown, handler: (args: unknown) => Promise<ToolResult>) => { wrapped = handler; } },
-      call: (args: unknown) => wrapped!(args),
-    };
-  }
+// A minimal stand-in for McpServer.registerTool: captures the wrapped handler so the test can call it.
+function fakeServer() {
+  let wrapped: ((args: unknown) => Promise<ToolResult>) | undefined;
+  return {
+    server: { registerTool: (_name: string, _def: unknown, handler: (args: unknown) => Promise<ToolResult>) => { wrapped = handler; } },
+    call: (args: unknown) => wrapped!(args),
+  };
+}
 
+describe('registerLogged', () => {
   test('records a successful call with its outcome and passes the result through', async () => {
     const dir = freshDir();
     const log = createAuditLog({ logDir: dir, redactedFields: REDACTED });
@@ -173,5 +173,230 @@ describe('registerLogged', () => {
     const [rec] = readJsonl(dir, 'tool-calls.jsonl');
     expect(rec.ok).toBe(false);
     expect(rec.error).toBe('boom');
+  });
+});
+
+describe('metadata mode', () => {
+  test('rejects an unknown mode at construction', () => {
+    expect(() => createAuditLog({ logDir: freshDir(), mode: 'invalid' as AuditLogMode })).toThrow(RangeError);
+  });
+
+  test('logToolCall keeps ts, tool, ok, duration_ms and omits args and error', () => {
+    const dir = freshDir();
+    const log = createAuditLog({ logDir: dir, mode: 'metadata', redactedFields: REDACTED });
+    log.logToolCall({
+      tool: 'search',
+      args: { secret_key: 'short-val', nested: { content: 'hidden body' } },
+      ok: false,
+      duration_ms: 19,
+      error: 'failed while reading private/note.md',
+    });
+    log.logToolCall({ tool: 'ping', ok: true, duration_ms: 2 });
+
+    const raw = readFileSync(join(dir, 'tool-calls.jsonl'), 'utf8');
+    expect(raw).not.toContain('secret_key');
+    expect(raw).not.toContain('short-val');
+    expect(raw).not.toContain('hidden body');
+    expect(raw).not.toContain('private/note.md');
+
+    const [failed, ok] = readJsonl(dir, 'tool-calls.jsonl');
+    expect(Object.keys(failed).sort()).toEqual(['duration_ms', 'ok', 'tool', 'ts']);
+    expect(failed).toMatchObject({ tool: 'search', ok: false, duration_ms: 19 });
+    expect(Object.keys(ok).sort()).toEqual(['duration_ms', 'ok', 'tool', 'ts']);
+    expect(ok).toMatchObject({ tool: 'ping', ok: true, duration_ms: 2 });
+  });
+
+  test('registerLogged omits argument keys, values, and error text for ok, isError, and thrown calls', async () => {
+    const dir = freshDir();
+    const log = createAuditLog({ logDir: dir, mode: 'metadata' });
+    const okSrv = fakeServer();
+    const errSrv = fakeServer();
+    const throwSrv = fakeServer();
+
+    const okResult: ToolResult = { content: [{ type: 'text', text: 'done' }] };
+    const errResult: ToolResult = { content: [{ type: 'text', text: 'missing path/secret.md' }], isError: true };
+    log.registerLogged(okSrv.server as any, 'read', {}, async () => okResult);
+    log.registerLogged(errSrv.server as any, 'edit', {}, async () => errResult);
+    log.registerLogged(throwSrv.server as any, 'sync', {}, async () => {
+      throw new Error('token=abc123 rejected');
+    });
+
+    expect(await okSrv.call({ custom_arg: 'hello' })).toBe(okResult);
+    expect(await errSrv.call({ target_field: 'secret-value' })).toBe(errResult);
+    await expect(throwSrv.call({ token_hint: 'abc123' })).rejects.toThrow('token=abc123 rejected');
+
+    const raw = readFileSync(join(dir, 'tool-calls.jsonl'), 'utf8');
+    for (const forbidden of ['custom_arg', 'hello', 'target_field', 'secret-value', 'missing path/secret.md', 'token_hint', 'abc123']) {
+      expect(raw).not.toContain(forbidden);
+    }
+
+    const records = readJsonl(dir, 'tool-calls.jsonl');
+    expect(records).toHaveLength(3);
+    expect(records.map(r => ({ tool: r.tool, ok: r.ok }))).toEqual([
+      { tool: 'read', ok: true },
+      { tool: 'edit', ok: false },
+      { tool: 'sync', ok: false },
+    ]);
+    for (const rec of records) {
+      expect(Object.keys(rec).sort()).toEqual(['duration_ms', 'ok', 'tool', 'ts']);
+      expect(typeof rec.ts).toBe('string');
+      expect(typeof rec.duration_ms).toBe('number');
+    }
+  });
+
+  test('logFeedback writes nothing and does not create feedback.jsonl', () => {
+    const dir = join(freshDir(), 'nested-logs');
+    const log = createAuditLog({ logDir: dir, mode: 'metadata' });
+    expect(log.logFeedback({ goal: 'find private file', attempted: 'search', stuck_on: 'missing filter', suggested_tool: 'filter' })).toBe(false);
+    expect(existsSync(dir)).toBe(false);
+    expect(existsSync(join(dir, 'feedback.jsonl'))).toBe(false);
+  });
+
+  test('keeps caller fields on tool calls while omitting content and skipping feedback', () => {
+    const dir = freshDir();
+    const log = createAuditLog({ logDir: dir, mode: 'metadata' });
+    runAsCaller({ clientId: 'client-1', clientName: 'TestClient', kind: 'dynamic', scopes: [] }, () => {
+      log.logToolCall({ tool: 'demo', args: { query: 'private' }, ok: true, duration_ms: 4 });
+      log.logFeedback({ goal: 'g', attempted: 'a', stuck_on: 's' });
+    });
+    const [rec] = readJsonl(dir, 'tool-calls.jsonl');
+    expect(Object.keys(rec).sort()).toEqual(['client', 'client_name', 'duration_ms', 'ok', 'tool', 'ts']);
+    expect(rec).toMatchObject({ client: 'client-1', client_name: 'TestClient', tool: 'demo', ok: true, duration_ms: 4 });
+    expect(existsSync(join(dir, 'feedback.jsonl'))).toBe(false);
+  });
+
+  test('respects enabled and suppressWrites gates in metadata mode', () => {
+    const dir = freshDir();
+    createAuditLog({ logDir: dir, mode: 'metadata', enabled: () => false }).logToolCall({
+      tool: 'demo',
+      ok: true,
+      duration_ms: 1,
+    });
+    createAuditLog({ logDir: dir, mode: 'metadata', suppressWrites: () => true }).logToolCall({
+      tool: 'demo',
+      ok: true,
+      duration_ms: 1,
+    });
+    expect(existsSync(join(dir, 'tool-calls.jsonl'))).toBe(false);
+  });
+
+  test('explicit summary mode preserves summarized args, error text, and feedback', () => {
+    const dir = freshDir();
+    const log = createAuditLog({ logDir: dir, mode: 'summary', redactedFields: REDACTED });
+    log.logToolCall({ tool: 'demo', args: { path: 'a.md', content: 'secret' }, ok: false, duration_ms: 3, error: 'bad input' });
+    log.logFeedback({ goal: 'g', attempted: 'a', stuck_on: 's' });
+    const [call] = readJsonl(dir, 'tool-calls.jsonl');
+    expect(call.args).toEqual({ path: 'a.md', content: '<redacted:6chars>' });
+    expect(call.error).toBe('bad input');
+    expect(readJsonl(dir, 'feedback.jsonl')).toHaveLength(1);
+  });
+});
+
+describe('sanitizeError', () => {
+  test('transforms error text with tool context across logToolCall, isError, and thrown errors', async () => {
+    const dir = freshDir();
+    const seen: Array<{ text: string; tool: string }> = [];
+    const log = createAuditLog({
+      logDir: dir,
+      sanitizeError: (text, ctx) => {
+        seen.push({ text, tool: ctx.tool });
+        return `${ctx.tool}: ${text.split('\n')[0]}`;
+      },
+    });
+
+    log.logToolCall({ tool: 'direct', args: { path: 'a.md' }, ok: false, duration_ms: 2, error: 'headline\nprivate line' });
+    log.logToolCall({ tool: 'ok_call', args: {}, ok: true, duration_ms: 1 });
+
+    const errSrv = fakeServer();
+    const throwSrv = fakeServer();
+    const errResult: ToolResult = { content: [{ type: 'text', text: 'duplicate heading\npreview: secret' }], isError: true };
+    log.registerLogged(errSrv.server as any, 'edit', {}, async () => errResult);
+    log.registerLogged(throwSrv.server as any, 'parse', {}, async () => {
+      throw new Error('bad yaml\nsalary: 180000');
+    });
+
+    expect(await errSrv.call({ path: 'note.md' })).toBe(errResult);
+    await expect(throwSrv.call({ path: 'note.md' })).rejects.toThrow('bad yaml\nsalary: 180000');
+
+    expect(seen).toEqual([
+      { text: 'headline\nprivate line', tool: 'direct' },
+      { text: 'duplicate heading\npreview: secret', tool: 'edit' },
+      { text: 'bad yaml\nsalary: 180000', tool: 'parse' },
+    ]);
+
+    const raw = readFileSync(join(dir, 'tool-calls.jsonl'), 'utf8');
+    expect(raw).not.toContain('private line');
+    expect(raw).not.toContain('preview: secret');
+    expect(raw).not.toContain('180000');
+
+    const records = readJsonl(dir, 'tool-calls.jsonl');
+    expect(records.map(r => r.error)).toEqual([
+      'direct: headline',
+      undefined,
+      'edit: duplicate heading',
+      'parse: bad yaml',
+    ]);
+  });
+
+  test('omits error when sanitizeError returns undefined or an empty string', () => {
+    const dir = freshDir();
+    const log = createAuditLog({
+      logDir: dir,
+      sanitizeError: (_text, ctx) => (ctx.tool === 'drop_undef' ? undefined : ''),
+    });
+    log.logToolCall({ tool: 'drop_undef', args: { path: 'a.md' }, ok: false, duration_ms: 1, error: 'secret 1' });
+    log.logToolCall({ tool: 'drop_empty', args: { path: 'b.md' }, ok: false, duration_ms: 1, error: 'secret 2' });
+    const records = readJsonl(dir, 'tool-calls.jsonl');
+    expect(records).toHaveLength(2);
+    for (const rec of records) {
+      expect('error' in rec).toBe(false);
+      expect(rec.ok).toBe(false);
+    }
+    expect(records[0].args).toEqual({ path: 'a.md' });
+  });
+
+  test('fails closed and omits error without breaking the tool call when sanitizeError throws', async () => {
+    const dir = freshDir();
+    const log = createAuditLog({
+      logDir: dir,
+      sanitizeError: () => {
+        throw new Error('sanitizer bug');
+      },
+    });
+    const errSrv = fakeServer();
+    const throwSrv = fakeServer();
+    const errResult: ToolResult = { content: [{ type: 'text', text: 'sensitive error' }], isError: true };
+    log.registerLogged(errSrv.server as any, 'edit', {}, async () => errResult);
+    log.registerLogged(throwSrv.server as any, 'boom', {}, async () => {
+      throw new Error('original failure');
+    });
+
+    expect(await errSrv.call({ path: 'a.md' })).toBe(errResult);
+    await expect(throwSrv.call({ path: 'b.md' })).rejects.toThrow('original failure');
+
+    const raw = readFileSync(join(dir, 'tool-calls.jsonl'), 'utf8');
+    expect(raw).not.toContain('sensitive error');
+    expect(raw).not.toContain('original failure');
+    const records = readJsonl(dir, 'tool-calls.jsonl');
+    expect(records).toHaveLength(2);
+    expect('error' in records[0]).toBe(false);
+    expect('error' in records[1]).toBe(false);
+  });
+
+  test('is not called in metadata mode', () => {
+    const dir = freshDir();
+    let called = false;
+    const log = createAuditLog({
+      logDir: dir,
+      mode: 'metadata',
+      sanitizeError: () => {
+        called = true;
+        return 'should not appear';
+      },
+    });
+    log.logToolCall({ tool: 'demo', args: { x: 1 }, ok: false, duration_ms: 1, error: 'secret' });
+    expect(called).toBe(false);
+    const [rec] = readJsonl(dir, 'tool-calls.jsonl');
+    expect('error' in rec).toBe(false);
   });
 });
