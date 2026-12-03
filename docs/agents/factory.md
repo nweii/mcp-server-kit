@@ -24,7 +24,7 @@ flowchart TD
 | --- | --- | --- |
 | Implement, verify, review | pstack's `poteto-mode` and its playbooks | The maintainer's own pstack install; nothing in this repository configures it |
 | Lint | Oxlint with [@cloudflare/oxlint-config](https://github.com/cloudflare/oxlint-config), plus vendored anti-slop rules the preset doesn't cover | [oxlint.config.ts](../../oxlint.config.ts); [UPSTREAM.md](../../tools/oxlint/anti-slop/UPSTREAM.md) |
-| Write the PR | workbench's `pr-writing`, with a Conventional Commits title | Commit history on `main` |
+| Write the PR | workbench's `pr-writing`, with a Conventional Commits title | [PR template](../../.github/pull_request_template.md); commit history on `main` |
 
 ## Checks
 
