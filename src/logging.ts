@@ -54,7 +54,8 @@ export interface AuditLogger {
   // an args summary, ok/error, duration, and the suggestion text returned on an isError response.
   registerLogged(server: McpServer, name: string, def: ToolDef, handler: ToolHandler): void;
   logToolCall(entry: ToolCallLog): void;
-  logFeedback(entry: FeedbackLog): void;
+  // True only when the feedback record was appended.
+  logFeedback(entry: FeedbackLog): boolean;
   // Summarizes an arguments tree for logging: long strings become a length marker, redacted fields
   // become an opaque marker, everything else passes through. Exposed for direct use and testing.
   summarizeArgs(args: unknown): unknown;
@@ -83,13 +84,14 @@ export function createAuditLog(config: AuditLogConfig): AuditLogger {
   }
 
   function appendJsonl(filename: string, record: Record<string, unknown>) {
-    if (suppressWrites()) return;
-    if (!enabled()) return;
+    if (suppressWrites() || !enabled()) return false;
     ensureDir();
     try {
       appendFileSync(join(config.logDir, filename), JSON.stringify(record) + '\n');
+      return true;
     } catch (error) {
       console.error(`[log] failed to write ${filename}:`, error);
+      return false;
     }
   }
 
@@ -135,7 +137,7 @@ export function createAuditLog(config: AuditLogConfig): AuditLogger {
   }
 
   function logFeedback(entry: FeedbackLog) {
-    appendJsonl(feedbackFile, {
+    return appendJsonl(feedbackFile, {
       ts: new Date().toISOString(),
       ...callerFields(),
       ...entry,

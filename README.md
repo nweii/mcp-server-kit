@@ -362,6 +362,8 @@ Argument summarization keeps logs small. Strings over 80 characters become a `<s
 | `enabled` | `() => boolean?` | Evaluated live on each call; when it returns false nothing is written and `isLoggingEnabled()` reports false. Default: on. |
 | `suppressWrites` | `() => boolean?` | Evaluated live; when true, records are summarized but never written (for test runs). Default: off. |
 
+Use the boolean returned by `logFeedback(entry)` to acknowledge a report. It returns true after the append succeeds and false when writes are disabled, suppressed, or fail.
+
 The returned `AuditLogger` exposes `registerLogged`, `logToolCall`, `logFeedback`, `summarizeArgs`, and `isLoggingEnabled`.
 
 ## Process helpers
