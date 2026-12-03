@@ -94,10 +94,19 @@ describe('logToolCall / logFeedback records', () => {
     expect('error' in rec).toBe(false);
   });
 
+  test('feedback returns false when skipped or the file cannot be written', () => {
+    const dir = freshDir();
+    const entry = { goal: 'g', attempted: 'a', stuck_on: 's' };
+    for (const config of [{ enabled: () => false }, { suppressWrites: () => true }, { feedbackFile: '.' }]) {
+      expect(createAuditLog({ logDir: dir, ...config }).logFeedback(entry)).toBe(false);
+    }
+    expect(readJsonl(dir, 'feedback.jsonl')).toEqual([]);
+  });
+
   test('feedback goes to feedback.jsonl with a timestamp', () => {
     const dir = freshDir();
     const log = createAuditLog({ logDir: dir });
-    log.logFeedback({ goal: 'g', attempted: 'a', stuck_on: 's', suggested_tool: 't' });
+    expect(log.logFeedback({ goal: 'g', attempted: 'a', stuck_on: 's', suggested_tool: 't' })).toBe(true);
     const [rec] = readJsonl(dir, 'feedback.jsonl');
     expect(rec).toMatchObject({ goal: 'g', attempted: 'a', stuck_on: 's', suggested_tool: 't' });
     expect(typeof rec.ts).toBe('string');
