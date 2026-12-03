@@ -282,3 +282,112 @@ describe('metadata mode', () => {
     expect(readJsonl(dir, 'feedback.jsonl')).toHaveLength(1);
   });
 });
+
+describe('sanitizeError', () => {
+  test('transforms error text with tool context across logToolCall, isError, and thrown errors', async () => {
+    const dir = freshDir();
+    const seen: Array<{ text: string; tool: string }> = [];
+    const log = createAuditLog({
+      logDir: dir,
+      sanitizeError: (text, ctx) => {
+        seen.push({ text, tool: ctx.tool });
+        return `${ctx.tool}: ${text.split('\n')[0]}`;
+      },
+    });
+
+    log.logToolCall({ tool: 'direct', args: { path: 'a.md' }, ok: false, duration_ms: 2, error: 'headline\nprivate line' });
+    log.logToolCall({ tool: 'ok_call', args: {}, ok: true, duration_ms: 1 });
+
+    const errSrv = fakeServer();
+    const throwSrv = fakeServer();
+    const errResult: ToolResult = { content: [{ type: 'text', text: 'duplicate heading\npreview: secret' }], isError: true };
+    log.registerLogged(errSrv.server as any, 'edit', {}, async () => errResult);
+    log.registerLogged(throwSrv.server as any, 'parse', {}, async () => {
+      throw new Error('bad yaml\nsalary: 180000');
+    });
+
+    expect(await errSrv.call({ path: 'note.md' })).toBe(errResult);
+    await expect(throwSrv.call({ path: 'note.md' })).rejects.toThrow('bad yaml\nsalary: 180000');
+
+    expect(seen).toEqual([
+      { text: 'headline\nprivate line', tool: 'direct' },
+      { text: 'duplicate heading\npreview: secret', tool: 'edit' },
+      { text: 'bad yaml\nsalary: 180000', tool: 'parse' },
+    ]);
+
+    const raw = readFileSync(join(dir, 'tool-calls.jsonl'), 'utf8');
+    expect(raw).not.toContain('private line');
+    expect(raw).not.toContain('preview: secret');
+    expect(raw).not.toContain('180000');
+
+    const records = readJsonl(dir, 'tool-calls.jsonl');
+    expect(records.map(r => r.error)).toEqual([
+      'direct: headline',
+      undefined,
+      'edit: duplicate heading',
+      'parse: bad yaml',
+    ]);
+  });
+
+  test('omits error when sanitizeError returns undefined or an empty string', () => {
+    const dir = freshDir();
+    const log = createAuditLog({
+      logDir: dir,
+      sanitizeError: (_text, ctx) => (ctx.tool === 'drop_undef' ? undefined : ''),
+    });
+    log.logToolCall({ tool: 'drop_undef', args: { path: 'a.md' }, ok: false, duration_ms: 1, error: 'secret 1' });
+    log.logToolCall({ tool: 'drop_empty', args: { path: 'b.md' }, ok: false, duration_ms: 1, error: 'secret 2' });
+    const records = readJsonl(dir, 'tool-calls.jsonl');
+    expect(records).toHaveLength(2);
+    for (const rec of records) {
+      expect('error' in rec).toBe(false);
+      expect(rec.ok).toBe(false);
+    }
+    expect(records[0].args).toEqual({ path: 'a.md' });
+  });
+
+  test('fails closed and omits error without breaking the tool call when sanitizeError throws', async () => {
+    const dir = freshDir();
+    const log = createAuditLog({
+      logDir: dir,
+      sanitizeError: () => {
+        throw new Error('sanitizer bug');
+      },
+    });
+    const errSrv = fakeServer();
+    const throwSrv = fakeServer();
+    const errResult: ToolResult = { content: [{ type: 'text', text: 'sensitive error' }], isError: true };
+    log.registerLogged(errSrv.server as any, 'edit', {}, async () => errResult);
+    log.registerLogged(throwSrv.server as any, 'boom', {}, async () => {
+      throw new Error('original failure');
+    });
+
+    expect(await errSrv.call({ path: 'a.md' })).toBe(errResult);
+    await expect(throwSrv.call({ path: 'b.md' })).rejects.toThrow('original failure');
+
+    const raw = readFileSync(join(dir, 'tool-calls.jsonl'), 'utf8');
+    expect(raw).not.toContain('sensitive error');
+    expect(raw).not.toContain('original failure');
+    const records = readJsonl(dir, 'tool-calls.jsonl');
+    expect(records).toHaveLength(2);
+    expect('error' in records[0]).toBe(false);
+    expect('error' in records[1]).toBe(false);
+  });
+
+  test('is not called in metadata mode', () => {
+    const dir = freshDir();
+    let called = false;
+    const log = createAuditLog({
+      logDir: dir,
+      mode: 'metadata',
+      sanitizeError: () => {
+        called = true;
+        return 'should not appear';
+      },
+    });
+    log.logToolCall({ tool: 'demo', args: { x: 1 }, ok: false, duration_ms: 1, error: 'secret' });
+    expect(called).toBe(false);
+    const [rec] = readJsonl(dir, 'tool-calls.jsonl');
+    expect('error' in rec).toBe(false);
+  });
+});

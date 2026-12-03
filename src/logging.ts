@@ -15,15 +15,20 @@ export type AuditLogMode = 'summary' | 'metadata';
 export interface AuditLogConfig {
   // Directory the JSONL files are written to. Created lazily on the first write.
   logDir: string;
-  // How much detail written records retain. 'summary' (default) logs summarized tool arguments,
-  // error text, and feedback records. 'metadata' writes tool-call records (timestamp,
-  // caller, tool, ok, duration_ms), omitting argument keys and values, error text, and feedback
-  // writes.
+  // How much detail written records retain. 'summary' (default) is a debugging log that records
+  // summarized tool arguments, unredacted error text, and feedback records. 'metadata' is an
+  // operational audit log that writes only timestamp, caller, tool, ok, and duration_ms, omitting
+  // argument keys and values, error text, and feedback writes.
   mode?: AuditLogMode;
   // Argument names whose values are redacted at any depth in the args tree — for arguments that may
   // carry user content (bodies, field values). Matched by exact key name. Applies in 'summary' mode
   // and summarizeArgs(); ignored when writing records in 'metadata' mode. Default: redact nothing.
   redactedFields?: Iterable<string>;
+  // Optional filter for tool error text before writing to tool-calls.jsonl in 'summary' mode.
+  // Returning undefined or an empty string omits the error field; throwing fails closed and omits
+  // it as well. Ignored in 'metadata' mode, where error text is always omitted. Default: persist
+  // error text verbatim.
+  sanitizeError?: (error: string, ctx: { tool: string }) => string | undefined;
   // Filenames within logDir. Default: 'tool-calls.jsonl' and 'feedback.jsonl'.
   toolCallsFile?: string;
   feedbackFile?: string;
@@ -61,7 +66,8 @@ type ToolHandler = (args: any) => Promise<ToolResult>;
 
 export interface AuditLogger {
   // Wraps server.registerTool with timing + JSONL logging so every call lands in the audit trail.
-  // In 'summary' mode each record carries summarized args, ok/error, duration, and error text; in
+  // In 'summary' mode each record carries summarized args, ok/error, duration, and error text
+  // (persisted verbatim from isError results and thrown errors unless sanitizeError is set); in
   // 'metadata' mode arguments and error text are omitted.
   registerLogged(server: McpServer, name: string, def: ToolDef, handler: ToolHandler): void;
   logToolCall(entry: ToolCallLog): void;
@@ -139,6 +145,18 @@ export function createAuditLog(config: AuditLogConfig): AuditLogger {
     return { client: caller.clientId, ...(caller.clientName ? { client_name: caller.clientName } : {}) };
   }
 
+  function formatError(entry: ToolCallLog): string | undefined {
+    if (!entry.error) return undefined;
+    if (!config.sanitizeError) return entry.error;
+    try {
+      const sanitized = config.sanitizeError(entry.error, { tool: entry.tool });
+      return sanitized || undefined;
+    } catch (error) {
+      console.error('[log] sanitizeError failed; omitting error text:', error);
+      return undefined;
+    }
+  }
+
   function logToolCall(entry: ToolCallLog) {
     if (mode === 'metadata') {
       appendJsonl(toolCallsFile, {
@@ -150,6 +168,7 @@ export function createAuditLog(config: AuditLogConfig): AuditLogger {
       });
       return;
     }
+    const error = formatError(entry);
     appendJsonl(toolCallsFile, {
       ts: new Date().toISOString(),
       ...callerFields(),
@@ -157,7 +176,7 @@ export function createAuditLog(config: AuditLogConfig): AuditLogger {
       args: summarizeArgs(entry.args),
       ok: entry.ok,
       duration_ms: entry.duration_ms,
-      ...(entry.error ? { error: entry.error } : {}),
+      ...(error ? { error } : {}),
     });
   }
 
