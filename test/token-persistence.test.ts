@@ -104,6 +104,10 @@ async function issueToken(base: string): Promise<string> {
   return ((await tokRes.json()) as { access_token: string }).access_token;
 }
 
+function sha256(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
 let firstBase: string;
 
 beforeAll(async () => {
@@ -118,18 +122,31 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test('a token from the on-disk store is accepted at startup', async () => {
+test('a legacy raw token from the on-disk store is migrated to a hash and accepted at startup', async () => {
   const res = await fetch(`${firstBase}/mcp`, { headers: { Authorization: `Bearer ${PRESEEDED}` } });
   expect(res.status).toBe(405); // reaches the POST-only handler, so the persisted token was honored
+
+  const raw = readFileSync(storePath, 'utf8');
+  expect(raw).not.toContain(PRESEEDED);
+  const persisted = JSON.parse(raw) as Record<string, number>;
+  expect(persisted[sha256(PRESEEDED)]).toBe(farFuture);
 });
 
-test('a freshly issued token is written to the store and survives a restart', async () => {
+test('a freshly issued token is stored only as a hash, rejects the hash as a bearer, and survives a restart', async () => {
   const token = await issueToken(firstBase);
+  const tokenHash = sha256(token);
 
-  // Written to disk alongside the preseeded token.
-  const persisted = JSON.parse(readFileSync(storePath, 'utf8')) as Record<string, number>;
-  expect(persisted[token]).toBeGreaterThan(Date.now());
-  expect(persisted[PRESEEDED]).toBe(farFuture);
+  // Written to disk as hashes alongside the migrated preseeded token, with no raw tokens present.
+  const raw = readFileSync(storePath, 'utf8');
+  expect(raw).not.toContain(token);
+  expect(raw).not.toContain(PRESEEDED);
+  const persisted = JSON.parse(raw) as Record<string, number>;
+  expect(persisted[tokenHash]).toBeGreaterThan(Date.now());
+  expect(persisted[sha256(PRESEEDED)]).toBe(farFuture);
+
+  // A hash copied out of tokens.json is not accepted as a bearer credential.
+  const copiedHash = await fetch(`${firstBase}/mcp`, { headers: { Authorization: `Bearer ${tokenHash}` } });
+  expect(copiedHash.status).toBe(401);
 
   // Stop the first process and start a fresh one against the same store.
   await stop(children[0]);

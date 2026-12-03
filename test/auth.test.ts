@@ -5,6 +5,7 @@
 // (token endpoint at /token, spec-shaped redirect/JSON authorize errors, SDK 401 bodies) at the
 // feature level, exercising each behavior end to end over HTTP.
 import { afterEach, expect, spyOn, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { chmodSync, readFileSync } from 'node:fs';
 import { createApp, createAuth } from '../src/index.js';
 import type { AuthConfig } from '../src/index.js';
@@ -879,4 +880,105 @@ test('a custom redirect-URI allowlist replaces the default set', async () => {
     `${base}/authorize?response_type=code&client_id=test-client&redirect_uri=${encodeURIComponent('https://only.example/cb')}&code_challenge=${challenge}&code_challenge_method=S256`,
   );
   expect(accepted.status).toBe(200);
+});
+
+// --- Hashed token persistence and migration ----------------------------------
+
+test('startup migrates legacy raw tokens and metadata to SHA-256 hashes and purges expired or withheld raw keys', async () => {
+  const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+  const path = storePath();
+  const redirectUri = 'com.example.mcp:/oauth/callback';
+  const legacyDcrToken = 'legacy-dcr-raw-token';
+  const expiredRawToken = 'expired-raw-token';
+  const withheldRawToken = 'withheld-raw-token';
+  const futureExpiry = Date.now() + 60_000;
+  const dcrClient = {
+    client_id: 'dcr-client-1',
+    client_name: 'Legacy Client',
+    redirect_uris: [redirectUri],
+    token_endpoint_auth_method: 'none',
+    grant_types: ['authorization_code'],
+    response_types: ['code'],
+  };
+
+  await Bun.write(
+    path,
+    JSON.stringify({
+      [legacyDcrToken]: futureExpiry,
+      [expiredRawToken]: Date.now() - 1000,
+      [withheldRawToken]: futureExpiry,
+      __mcp_server_kit_auth_metadata__: {
+        clients: { [dcrClient.client_id]: dcrClient },
+        tokenClientIds: { [legacyDcrToken]: dcrClient.client_id },
+        tokenGrantedScopes: { [legacyDcrToken]: ['notes:write'] },
+        tokenWithheldScopes: { [withheldRawToken]: ['notes:write'] },
+      },
+    }),
+  );
+
+  const port = await freePort();
+  const { base, auth } = await standupAt(port, {
+    baseUrl: `http://localhost:${port}`,
+    clientId: 'test-client',
+    displayName: 'kit-auth-fixture',
+    tokenStorePath: path,
+    approvalPassword: 'sekret',
+    scopes: [{ id: 'notes:write', label: 'Write notes' }],
+    dynamicClientRegistration: { allowedRedirectUris: [redirectUri] },
+    disableRateLimit: true,
+  });
+
+  // Rewritten store contains no raw tokens and moves metadata bindings to the hashed key.
+  const rawStore = readFileSync(path, 'utf8');
+  expect(rawStore).not.toContain(legacyDcrToken);
+  expect(rawStore).not.toContain(expiredRawToken);
+  expect(rawStore).not.toContain(withheldRawToken);
+
+  const persisted = JSON.parse(rawStore) as Record<string, unknown>;
+  const legacyHash = sha256(legacyDcrToken);
+  expect(persisted[legacyHash]).toBe(futureExpiry);
+  const metadata = persisted.__mcp_server_kit_auth_metadata__ as {
+    clients?: Record<string, unknown>;
+    tokenClientIds?: Record<string, string>;
+    tokenGrantedScopes?: Record<string, Array<string>>;
+    tokenWithheldScopes?: Record<string, Array<string>>;
+  };
+  expect(metadata.clients?.[dcrClient.client_id]).toEqual(dcrClient);
+  expect(metadata.tokenClientIds).toEqual({ [legacyHash]: dcrClient.client_id });
+  expect(metadata.tokenGrantedScopes).toEqual({ [legacyHash]: ['notes:write'] });
+  expect(metadata.tokenWithheldScopes).toBeUndefined();
+
+  // Original raw token authenticates; copied hash, expired token, and withheld token are rejected.
+  expect((await fetch(`${base}/mcp`, { headers: { Authorization: `Bearer ${legacyDcrToken}` } })).status).toBe(405);
+  expect((await fetch(`${base}/mcp`, { headers: { Authorization: `Bearer ${legacyHash}` } })).status).toBe(401);
+  expect((await fetch(`${base}/mcp`, { headers: { Authorization: `Bearer ${expiredRawToken}` } })).status).toBe(401);
+  expect((await fetch(`${base}/mcp`, { headers: { Authorization: `Bearer ${withheldRawToken}` } })).status).toBe(401);
+
+  // Revocation by clientId still removes the migrated hashed token from memory and disk.
+  expect(auth.revokeDynamicClient(dcrClient.client_id)).toEqual({ removed: true, revokedTokenCount: 1 });
+  expect((await fetch(`${base}/mcp`, { headers: { Authorization: `Bearer ${legacyDcrToken}` } })).status).toBe(401);
+  expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({});
+});
+
+test('expired hashed tokens are rejected and pruned on save', async () => {
+  const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+  const path = storePath();
+  const soonToken = 'expiring-token';
+  const soonHash = sha256(soonToken);
+  await Bun.write(path, JSON.stringify({ [soonHash]: Date.now() + 25 }));
+
+  const port = await freePort();
+  const { base, auth } = await standupAt(port, {
+    baseUrl: `http://localhost:${port}`,
+    clientId: 'test-client',
+    displayName: 'kit-auth-fixture',
+    tokenStorePath: path,
+    approvalPassword: 'sekret',
+    disableRateLimit: true,
+  });
+
+  await new Promise((resolve) => { setTimeout(resolve, 40); });
+  expect((await fetch(`${base}/mcp`, { headers: { Authorization: `Bearer ${soonToken}` } })).status).toBe(401);
+  auth.saveTokens();
+  expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({});
 });
