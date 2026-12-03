@@ -332,7 +332,7 @@ Things to know:
 
 ## Audit logging
 
-`createAuditLog(config)` returns an opt-in JSONL audit trail for tool calls and feedback. Its `registerLogged` wrapper times each tool handler and records its outcome. It writes `tool-calls.jsonl` (timestamp, tool name, summarized arguments, outcome, duration, and error text) and `feedback.jsonl` under `logDir`. Records written during an `/mcp` request also carry `client` (the caller's client id) and, when the client declared one, `client_name`.
+`createAuditLog(config)` returns an opt-in JSONL audit trail for tool calls and feedback. Its `registerLogged` wrapper times each tool handler and records its outcome. In the default summary mode, it writes `tool-calls.jsonl` (timestamp, tool name, summarized arguments, outcome, duration, and error text) and `feedback.jsonl` under `logDir`. Records written during an `/mcp` request also carry `client` (the caller's client id) and, when the client declared one, `client_name`.
 
 ```ts
 import { createAuditLog } from 'mcp-server-kit';
@@ -349,14 +349,22 @@ const { registerLogged, logFeedback, isLoggingEnabled } = createAuditLog({
 registerLogged(server, 'my_tool', def, async (args) => jsonResult(await doWork(args)));
 ```
 
-Argument summarization keeps logs small. Strings over 80 characters become a `<str:Nchars>` marker. Any field named in `redactedFields` becomes `<redacted:…>` regardless of type or depth. Short strings are retained unless their field name is redacted, so include every argument name that can carry user content or a secret.
+In summary mode, argument summarization keeps logs small. Strings over 80 characters become a `<str:Nchars>` marker. Any field named in `redactedFields` becomes `<redacted:…>` regardless of type or depth. Short strings are retained unless their field name is redacted, so include every argument name that can carry user content or a secret.
+
+### Metadata mode
+
+Set `mode: 'metadata'` to keep caller attribution and outcomes while leaving tool inputs out of the audit log.
+
+- **Keeps** the timestamp (`ts`), tool name (`tool`), success flag (`ok`), and duration in milliseconds (`duration_ms`). When caller information is available, it also keeps the client ID (`client`) and any client-declared name (`client_name`). For a Cloudflare Access request without a Managed OAuth client, `client` contains the signed-in user's email.
+- **Omits** tool argument keys and values and all tool error text, including messages from thrown errors and `isError` results. This applies to both `registerLogged` and direct `logToolCall` calls. Calls to `logFeedback` skip writing feedback records.
 
 ### Config
 
 | Field | Type | Notes |
 | --- | --- | --- |
 | `logDir` | `string` | Directory the JSONL files are written to; created lazily on the first write. |
-| `redactedFields` | `Iterable<string>?` | Argument names whose values are always redacted, matched by exact key at any depth. Default: redact nothing. |
+| `mode` | `'summary' \| 'metadata'?` | Detail level for written records. `'summary'` (default) logs summarized arguments, error text, and feedback. `'metadata'` omits `args` (keys and values), omits `error`, and skips `feedback.jsonl` writes. |
+| `redactedFields` | `Iterable<string>?` | Argument names whose values are always redacted, matched by exact key at any depth. Applies in `'summary'` mode and `summarizeArgs()`; unused for written records in `'metadata'` mode. Default: redact nothing. |
 | `toolCallsFile` | `string?` | Filename for tool-call records. Default `tool-calls.jsonl`. |
 | `feedbackFile` | `string?` | Filename for feedback records. Default `feedback.jsonl`. |
 | `enabled` | `() => boolean?` | Evaluated live on each call; when it returns false nothing is written and `isLoggingEnabled()` reports false. Default: on. |
