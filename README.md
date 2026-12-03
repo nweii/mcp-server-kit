@@ -19,8 +19,10 @@ Keep Cloudflare Workers separate. Workers provide a native stateless [`createMcp
 The kit is distributed as a git dependency. With Bun:
 
 ```bash
-bun add git+https://github.com/nweii/mcp-server-kit.git zod@^4
+bun add git+https://github.com/nweii/mcp-server-kit.git#v0.1.0 zod@^4
 ```
+
+Each [release](https://github.com/nweii/mcp-server-kit/releases) is a `v<version>` tag, and its notes list what changed. Pin a tag to take a release, or a commit to take unreleased work. [CHANGELOG.md](CHANGELOG.md) holds the same notes, plus what has merged since the last release.
 
 If the repository is private and the git install cannot authenticate in your environment, clone it and install from a local path instead:
 
