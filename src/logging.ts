@@ -71,9 +71,9 @@ export interface AuditLogger {
   // 'metadata' mode arguments and error text are omitted.
   registerLogged(server: McpServer, name: string, def: ToolDef, handler: ToolHandler): void;
   logToolCall(entry: ToolCallLog): void;
-  // Writes a feedback record in 'summary' mode. No-op in 'metadata' mode because feedback fields
-  // are free-form text.
-  logFeedback(entry: FeedbackLog): void;
+  // Writes a feedback record in 'summary' mode and returns true only when it was appended.
+  // Returns false without writing in 'metadata' mode because feedback fields are free-form text.
+  logFeedback(entry: FeedbackLog): boolean;
   // Summarizes an arguments tree for logging: long strings become a length marker, redacted fields
   // become an opaque marker, everything else passes through. Exposed for direct use and testing.
   summarizeArgs(args: unknown): unknown;
@@ -106,13 +106,14 @@ export function createAuditLog(config: AuditLogConfig): AuditLogger {
   }
 
   function appendJsonl(filename: string, record: Record<string, unknown>) {
-    if (suppressWrites()) return;
-    if (!enabled()) return;
+    if (suppressWrites() || !enabled()) return false;
     ensureDir();
     try {
       appendFileSync(join(config.logDir, filename), JSON.stringify(record) + '\n');
+      return true;
     } catch (error) {
       console.error(`[log] failed to write ${filename}:`, error);
+      return false;
     }
   }
 
@@ -181,8 +182,8 @@ export function createAuditLog(config: AuditLogConfig): AuditLogger {
   }
 
   function logFeedback(entry: FeedbackLog) {
-    if (mode === 'metadata') return;
-    appendJsonl(feedbackFile, {
+    if (mode === 'metadata') return false;
+    return appendJsonl(feedbackFile, {
       ts: new Date().toISOString(),
       ...callerFields(),
       ...entry,

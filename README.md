@@ -185,7 +185,7 @@ dynamicClientRegistration: {
 }
 ```
 
-Registration creates client metadata only. It never issues an authorization code or access token. A registered client still goes through the same approval page and password gate, and its client metadata and issued-token binding are stored beside the existing `token → expiry` entries in `tokenStorePath`.
+Registration creates client metadata only. It never issues an authorization code or access token. A registered client still goes through the same approval page and password gate, and its client metadata and issued-token binding are stored beside the hashed `sha256(token) → expiry` entries in `tokenStorePath`.
 
 ChatGPT desktop and Codex can use this route because they can discover `/register` and complete OAuth. Hosted connectors can have separate registration requirements; this kit supports pre-registered OAuth and DCR, not Client ID Metadata Documents. See the [Apps SDK authentication guide](https://developers.openai.com/apps-sdk/build/auth) when you are configuring a hosted connector.
 
@@ -280,7 +280,7 @@ Two SDK metadata details are fixed upstream:
 | `baseUrl` | `string` | Public base URL, baked into the discovery documents and the `WWW-Authenticate` hint at construction (the SDK resolves it once, not live per request). |
 | `clientId` | `string?` | The one pre-registered OAuth client ID. Optional when `dynamicClientRegistration` is set; at least one of the two is required. |
 | `displayName` | `string` | Shown on the approval page ("Authorize \<displayName>") and as the protected-resource name. |
-| `tokenStorePath` | `string` | File the issued tokens persist to; read at construction (unless `testMode`) and rewritten on each issuance and `saveTokens()`. |
+| `tokenStorePath` | `string` | File the hashed issued tokens persist to; read at construction (unless `testMode`), migrating any legacy raw tokens to SHA-256 hashes, and rewritten on each issuance and `saveTokens()`. |
 | `clientSecret` | `string?` | Enables the client-secret guard (see above). Requires `clientId`. |
 | `allowedRedirectUris` | `string[]?` | Redirect URIs for the pre-registered client only. Requires `clientId`. Defaults to `DEFAULT_ALLOWED_REDIRECT_URIS`. |
 | `dynamicClientRegistration` | `{ allowedRedirectUris?: string[] }?` | Enables public-client DCR at `/register`; requires `approvalPassword`. Pass `{}` for open registration (clients' own declared redirects, matched per-client at `/authorize`). Set `allowedRedirectUris` only to restrict which redirects may register — exact, loopback (any port), or host-scoped `https://host/*`. |
@@ -377,6 +377,8 @@ Set `mode: 'metadata'` to keep caller attribution and outcomes while leaving too
 | `feedbackFile` | `string?` | Filename for feedback records. Default `feedback.jsonl`. |
 | `enabled` | `() => boolean?` | Evaluated live on each call; when it returns false nothing is written and `isLoggingEnabled()` reports false. Default: on. |
 | `suppressWrites` | `() => boolean?` | Evaluated live; when true, records are summarized but never written (for test runs). Default: off. |
+
+Use the boolean returned by `logFeedback(entry)` to acknowledge a report. It returns true after the append succeeds and false when writes are disabled, suppressed, or fail.
 
 The returned `AuditLogger` exposes `registerLogged`, `logToolCall`, `logFeedback`, `summarizeArgs`, and `isLoggingEnabled`.
 

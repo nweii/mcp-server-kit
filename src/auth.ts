@@ -6,7 +6,7 @@
 // state. Leaning on the SDK means the OAuth wire surface (discovery, endpoint paths, error shapes)
 // is whatever the SDK emits; the kit adds only the interposed behaviors.
 import type { RequestHandler, Response } from 'express';
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import {
@@ -167,12 +167,24 @@ interface PersistedAuthMetadata {
 
 const PERSISTED_METADATA_KEY = '__mcp_server_kit_auth_metadata__';
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 
-// Per-instance token and authorization-code store. Tokens persist to disk; codes are in-memory only.
-// Instantiated once per createAuth call — there is deliberately no module-level singleton, so tests
-// (and multiple servers in one process) never share state through import side effects.
+// Access tokens are long random UUIDs, so an unsalted SHA-256 digest suffices to keep copied store
+// files from holding usable bearer credentials.
+function hashToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+function isTokenHash(key: string): boolean {
+  return SHA256_HEX_RE.test(key);
+}
+
+// Per-instance token and authorization-code store. Token hashes persist to disk; codes are
+// in-memory only. Instantiated once per createAuth call — there is deliberately no module-level
+// singleton, so tests (and multiple servers in one process) never share state through import side
+// effects.
 class TokenStore {
-  private tokens = new Map<string, TokenRecord>(); // token → expiry and issuing client
+  private tokens = new Map<string, TokenRecord>(); // sha256(token) → expiry and issuing client
   private codes = new Map<string, PendingCode>(); // code → pending auth
   private clients = new Map<string, OAuthClientInformationFull>();
 
@@ -194,11 +206,18 @@ class TokenStore {
       const tokenGrantedScopes = metadata?.tokenGrantedScopes ?? {};
       const legacyWithheld = metadata?.tokenWithheldScopes ?? {};
       const now = Date.now();
-      for (const [token, expiry] of Object.entries(data)) {
-        if (typeof expiry === 'number' && expiry > now && !(token in legacyWithheld)) {
-          const granted = tokenGrantedScopes[token];
-          const clientId = tokenClientIds[token];
-          this.tokens.set(token, {
+      let migrated = false;
+      for (const [rawKey, expiry] of Object.entries(data)) {
+        if (rawKey === PERSISTED_METADATA_KEY) continue;
+        const alreadyHashed = isTokenHash(rawKey);
+        if (!alreadyHashed) migrated = true;
+        if (typeof expiry === 'number' && expiry > now && !(rawKey in legacyWithheld)) {
+          const tokenHash = alreadyHashed ? rawKey : hashToken(rawKey);
+          if (tokenHash in legacyWithheld) continue;
+          if (!alreadyHashed && this.tokens.has(tokenHash)) continue;
+          const granted = tokenGrantedScopes[rawKey];
+          const clientId = tokenClientIds[rawKey];
+          this.tokens.set(tokenHash, {
             expiry,
             clientId: typeof clientId === 'string' ? clientId : undefined,
             ...(Array.isArray(granted) ? { grantedScopes: granted.filter((s) => typeof s === 'string') } : {}),
@@ -210,6 +229,15 @@ class TokenStore {
           if (isPersistedPublicClient(clientId, client)) this.clients.set(clientId, client);
         }
       }
+      if (
+        !migrated &&
+        [tokenClientIds, tokenGrantedScopes, legacyWithheld].some((map) =>
+          Object.keys(map).some((key) => !isTokenHash(key)),
+        )
+      ) {
+        migrated = true;
+      }
+      if (migrated) this.save();
       console.log(`[auth] loaded ${this.tokens.size} token(s) from ${this.storePath}`);
     } catch {
       // no store yet — start fresh
@@ -277,15 +305,16 @@ class TokenStore {
   issueToken(clientId: string | undefined, grantedScopes: Array<string> | undefined): string {
     this.prune();
     const token = randomUUID();
-    const previous = this.tokens.get(token);
-    this.tokens.set(token, {
+    const tokenHash = hashToken(token);
+    const previous = this.tokens.get(tokenHash);
+    this.tokens.set(tokenHash, {
       expiry: Date.now() + TOKEN_TTL_MS,
       ...(clientId ? { clientId } : {}),
       ...(grantedScopes ? { grantedScopes } : {}),
     });
     if (!this.save()) {
-      if (previous) this.tokens.set(token, previous);
-      else this.tokens.delete(token);
+      if (previous) this.tokens.set(tokenHash, previous);
+      else this.tokens.delete(tokenHash);
       throw new Error('Failed to persist access token; token was not issued');
     }
     return token;
@@ -295,14 +324,14 @@ class TokenStore {
   seed(): string {
     this.prune();
     const token = randomUUID();
-    this.tokens.set(token, { expiry: Date.now() + TOKEN_TTL_MS });
+    this.tokens.set(hashToken(token), { expiry: Date.now() + TOKEN_TTL_MS });
     return token;
   }
 
   // Returns the token's record if valid, else undefined.
   tokenRecord(token: string): TokenRecord | undefined {
     this.prune();
-    const record = this.tokens.get(token);
+    const record = this.tokens.get(hashToken(token));
     return record !== undefined && Date.now() <= record.expiry ? record : undefined;
   }
 
