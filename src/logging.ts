@@ -151,8 +151,8 @@ export function createAuditLog(config: AuditLogConfig): AuditLogger {
     try {
       const sanitized = config.sanitizeError(entry.error, { tool: entry.tool });
       return sanitized || undefined;
-    } catch (error) {
-      console.error('[log] sanitizeError failed; omitting error text:', error);
+    } catch {
+      console.error('[log] sanitizeError failed; omitting error text');
       return undefined;
     }
   }
