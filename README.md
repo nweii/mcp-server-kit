@@ -403,3 +403,7 @@ The suite assembles the fixture server and exercises it over HTTP: the health co
 ## AI disclosure
 
 This kit grew out of consolidating repeated server plumbing across the maintainer's custom MCP servers. AI assisted with that consolidation and the resulting code and documentation, which the maintainer reviewed and tested.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
