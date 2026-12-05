@@ -4,6 +4,10 @@ All notable changes to the kit are recorded here. The format follows [Keep a Cha
 
 ## Unreleased
 
+### Added
+
+- MIT license (`LICENSE`, `package.json`, and `README.md`).
+
 ## 0.1.0 - 2026-12-03
 
 The first tagged release. Servers that pin the kit by commit can pin `#v0.1.0` instead.
