@@ -1,6 +1,6 @@
 # mcp-server-kit
 
-[README.md](README.md) covers what the kit is for, its public API, and how servers adopt it. This file holds what an agent changing the kit needs beyond that.
+[README.md](README.md) and the module guides in `docs/` cover what the kit is for, its public API, and how servers adopt it. This file holds what an agent changing the kit needs beyond that.
 
 ## Commands
 

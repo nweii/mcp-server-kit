@@ -4,12 +4,15 @@
   "license": "MIT",
   "type": "module",
   "packageManager": "bun@1.3.11",
-  "description": "Deployment plumbing for long-lived Bun + Express MCP processes: Streamable HTTP, OAuth, health checks, and process lifecycle.",
+  "description": "HTTP transport, OAuth 2.1 and Cloudflare Access auth, health checks, audit logging, and lifecycle helpers for Bun + Express MCP servers.",
   "exports": {
     ".": "./src/index.ts"
   },
   "files": [
     "src",
+    "docs/auth.md",
+    "docs/cloudflare-access.md",
+    "docs/audit-logging.md",
     "README.md",
     "LICENSE"
   ],

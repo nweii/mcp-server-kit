@@ -54,7 +54,7 @@ export interface AuthConfig {
   // testMode) and rewritten on every issuance and on saveTokens().
   tokenStorePath: string;
   // Optional secret for the pre-registered client. When set, the SDK's token endpoint enforces it (a
-  // code alone cannot be exchanged). Requires clientId. See the README on the discovery-metadata
+  // code alone cannot be exchanged). Requires clientId. See docs/auth.md on the discovery-metadata
   // mismatch this creates.
   clientSecret?: string;
   // Redirect URIs for the pre-registered client. Requires clientId. Defaults to
@@ -830,7 +830,7 @@ export function createAuth(config: AuthConfig): Auth {
 
     // Refresh tokens are intentionally not issued or accepted: tokens live 30 days and clients
     // re-authorize. The SDK's discovery still advertises the refresh_token grant (it is not
-    // configurable), so this reachable path rejects cleanly rather than 500-ing. See the README.
+    // configurable), so this reachable path rejects cleanly rather than 500-ing. See docs/auth.md.
     async exchangeRefreshToken(): Promise<OAuthTokens> {
       throw new InvalidGrantError('refresh tokens are not supported');
     },
