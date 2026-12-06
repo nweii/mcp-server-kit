@@ -1,6 +1,6 @@
 # mcp-server-kit
 
-`mcp-server-kit` provides the HTTP transport, authentication, health check, audit logging, and lifecycle helpers for persistent Bun and Express [MCP](https://modelcontextprotocol.io) servers. You write your tool registrations, and the kit serves stateless Streamable HTTP at `/mcp`, checks callers, formats tool results, and shuts down cleanly on `SIGTERM` and `SIGINT`.
+Shared scaffolding for self-hosted, single-user remote [MCP](https://modelcontextprotocol.io) servers on Bun and Express. You write your tool registrations, and the kit handles stateless Streamable HTTP at `/mcp`, authentication, health checks, audit logging, and clean shutdown on `SIGTERM` and `SIGINT`.
 
 Choose the authentication model that fits your deployment. Pass your own middleware as `authMiddleware` when another layer handles authentication, pass `createAuth` as `auth` when the server issues and verifies its own OAuth 2.1 tokens, or pass `createAccessAuth` as `authMiddleware` when a Cloudflare Access application with Managed OAuth fronts the server.
 
@@ -12,7 +12,7 @@ Use this kit for MCP servers that match all three conditions:
 - Have a writable, persistent filesystem when you enable OAuth token persistence or JSONL audit logging.
 - Need stateless Streamable HTTP transport, health checks, request logging, and graceful process shutdown.
 
-For Cloudflare Workers, use Cloudflare's native stateless [`createMcpHandler`](https://developers.cloudflare.com/agents/model-context-protocol/apis/handler-api/), OAuth provider library, Access integration, and platform storage bindings instead of adapting this Express process and filesystem model. Apply the same test to other request-native runtimes, and use the MCP TypeScript SDK directly when you only need one small helper.
+Built for single-user or small-team self-hosted servers rather than multi-tenant SaaS. For Cloudflare Workers, use Cloudflare's native stateless [`createMcpHandler`](https://developers.cloudflare.com/agents/model-context-protocol/apis/handler-api/), OAuth provider library, Access integration, and platform storage bindings instead of adapting this Express process and filesystem model. Apply the same test to other request-native runtimes, and use the MCP TypeScript SDK directly when you only need one small helper.
 
 ## Install
 
@@ -142,6 +142,10 @@ bun run fixture
 ```
 
 The test suite exercises the kit through unit tests and live HTTP requests against the fixture server, covering routing, CORS, health checks, result helpers, OAuth flows, per-connection scopes, Cloudflare Access verification, caller identity, token persistence across a subprocess restart, and audit logging.
+
+## Contributing
+
+I maintain this kit for my own self-hosted MCP servers and keep it public in case the package or the patterns in `src/` (such as the OAuth 2.1 approval flow and Cloudflare Access JWT verification) are useful to others. Because it follows my stack and preferences, open an issue before putting work into a pull request.
 
 ## AI usage
 
