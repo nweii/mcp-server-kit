@@ -4,7 +4,7 @@
   "license": "MIT",
   "type": "module",
   "packageManager": "bun@1.3.11",
-  "description": "HTTP transport, OAuth 2.1 and Cloudflare Access auth, health checks, audit logging, and lifecycle helpers for Bun + Express MCP servers.",
+  "description": "Shared scaffolding for self-hosted remote MCP servers on Bun + Express: transport, auth, health checks, audit logging, and clean shutdown.",
   "exports": {
     ".": "./src/index.ts"
   },
