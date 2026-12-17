@@ -6,6 +6,7 @@ import express from 'express';
 import type { Express, NextFunction, Request, RequestHandler, Response } from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
+import type { ServerEventBus } from '@modelcontextprotocol/server';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import type { AuthInfo } from '@modelcontextprotocol/server-legacy/auth';
 import type { Auth } from './auth.js';
@@ -44,6 +45,11 @@ export interface CreateAppOptions {
   // payload may hold before the SDK rejects it, bounding validation work per request.
   // Defaults to DEFAULT_MAX_TOOL_INPUT_ELEMENTS; pass Infinity to disable.
   maxToolInputElements?: number;
+  // Change-event bus for `subscriptions/listen` streams. Publish `resource_updated` and list-change
+  // events on it from anywhere in the process; every open stream that opted in receives them.
+  // Supplying it also declares resource subscriptions, so clients can opt in to resource URIs.
+  // Omit to let the SDK create a private in-memory bus that nothing outside can publish to.
+  bus?: ServerEventBus;
   // When true, suppresses the per-request console log line (keeps test output quiet).
   testMode?: boolean;
 }
@@ -189,10 +195,11 @@ export function createApp(opts: CreateAppOptions): Express {
         { maxToolInputElements },
       );
       applyAnnotationDefaults(server);
+      if (opts.bus) server.server.registerCapabilities({ resources: { subscribe: true } });
       await opts.registerTools(server, currentCaller());
       return server;
     },
-    { responseMode: 'json' },
+    { responseMode: 'json', ...(opts.bus ? { bus: opts.bus } : {}) },
   );
   const nodeMcpHandler = toNodeHandler(mcpHandler);
 
