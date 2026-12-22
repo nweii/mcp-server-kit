@@ -10,7 +10,7 @@ or before/after results for a bug fix. Say where each check ran, and what was no
 -->
 
 - [ ] `bun run typecheck`, `bun run lint`, and `bun run test` pass
-- [ ] `CHANGELOG.md` has an entry under `Unreleased`, or this change is invisible to servers using the kit
+- [ ] This PR bumps the version and adds its `CHANGELOG.md` section, or the change is invisible to servers using the kit
 
 <details>
 <summary>Written by <!-- agent, model, effort --></summary>

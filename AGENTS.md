@@ -24,9 +24,9 @@ There is no CI; the one workflow publishes releases. Run typecheck, lint, and te
 
 ## Changelog and releases
 
-Record each change consumers can notice under `## Unreleased` in `CHANGELOG.md`, in the pull request that makes it. Follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/): group entries under Added, Changed, Deprecated, Removed, Fixed, or Security, one plain-language bullet each, saying what a server using the kit gets or must do. Leave out file lists and internal refactors.
+When a pull request changes something consumers can notice, release it in that same pull request: record the change in `CHANGELOG.md`, and bump the version as described below. A change consumers cannot notice, such as a dev dependency update, needs neither. Follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/): group entries under Added, Changed, Deprecated, Removed, Fixed, or Security, one plain-language bullet each, saying what a server using the kit gets or must do. Leave out file lists and internal refactors.
 
-To release, make one commit to `main` that sets `version` in `package.json` and moves the `Unreleased` entries under a `## <version> - <date>` heading. When a change breaks consumers, open the section with a line saying how a server moves across. Version by [Semantic Versioning](https://semver.org/): while the kit is below 1.0, a breaking change bumps the minor version and everything else the patch.
+To release, set `version` in `package.json` and put the entries, with anything left under `Unreleased`, under a `## <version> - <date>` heading. If another release lands first, rebase and take the next version. When a change breaks consumers, open the section with a line saying how a server moves across. Version by [Semantic Versioning](https://semver.org/): while the kit is below 1.0, a breaking change bumps the minor version and everything else the patch.
 
 Run `scripts/release.sh --check` before merging. It fails when the changelog has no section for the version, and prints the release notes otherwise. Once the commit lands on `main`, the Release workflow creates the tag `v<version>` and a GitHub release whose notes are that changelog section. Never create the tag by hand.
 
