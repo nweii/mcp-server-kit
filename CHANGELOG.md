@@ -4,6 +4,12 @@ All notable changes to the kit are recorded here. The format follows [Keep a Cha
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-22
+
+### Added
+
+- A `maxBytes` option on `createAuditLog` that caps each log file. A write that would pass the limit first moves the file to `<name>.1`, replacing the earlier one. Without it, logs keep growing as before.
+
 ## 0.2.0 - 2026-12-22
 
 To move a server from 0.1.0, pin `#v0.2.0`. A server that depends on `@modelcontextprotocol/server` itself needs 2.5.0 or later there too. No kit options were removed or renamed.
