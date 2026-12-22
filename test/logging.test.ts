@@ -1,12 +1,12 @@
 // Unit suite for the audit-logging module: argument summarization and field redaction, the JSONL
 // record shapes written for tool calls and feedback, the enabled/suppress gates, and the
 // registerLogged wrapper's timing + outcome capture around a tool handler.
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createAuditLog, runAsCaller } from '../src/index.js';
-import type { AuditLogMode, ToolResult } from '../src/index.js';
+import type { AuditLogConfig, AuditLogMode, ToolResult } from '../src/index.js';
 
 const REDACTED = ['content', 'value', 'template', 'find', 'fields'];
 const dirs: Array<string> = [];
@@ -127,6 +127,88 @@ describe('enabled / suppressWrites gates', () => {
     const log = createAuditLog({ logDir: dir, suppressWrites: () => true });
     log.logToolCall({ tool: 'demo', args: {}, ok: true, duration_ms: 1 });
     expect(existsSync(join(dir, 'tool-calls.jsonl'))).toBe(false);
+  });
+});
+
+describe('maxBytes', () => {
+  // Writes one tool call per name, and reports which names each generation of the file holds.
+  function writeTools(dir: string, names: Array<string>, config: Partial<AuditLogConfig> = {}) {
+    const log = createAuditLog({ logDir: dir, ...config });
+    for (const tool of names) log.logToolCall({ tool, ok: true, duration_ms: 1 });
+  }
+  const tools = (dir: string, file: string) => readJsonl(dir, file).map(r => r.tool);
+
+  // The size of one record with a one-character tool name.
+  function recordBytes(): number {
+    const dir = freshDir();
+    writeTools(dir, ['a']);
+    return statSync(join(dir, 'tool-calls.jsonl')).size;
+  }
+
+  test('files grow without rotating when unset', () => {
+    const dir = freshDir();
+    writeTools(dir, ['a', 'b', 'c']);
+    expect(tools(dir, 'tool-calls.jsonl')).toEqual(['a', 'b', 'c']);
+    expect(readdirSync(dir)).toEqual(['tool-calls.jsonl']);
+  });
+
+  test('a write that would cross the limit lands in a fresh file; one that reaches it exactly does not rotate', () => {
+    const dir = freshDir();
+    writeTools(dir, ['a', 'b', 'c'], { maxBytes: recordBytes() * 2 });
+    expect(tools(dir, 'tool-calls.jsonl.1')).toEqual(['a', 'b']);
+    expect(tools(dir, 'tool-calls.jsonl')).toEqual(['c']);
+  });
+
+  test('the limit counts bytes, not characters', () => {
+    const dir = freshDir();
+    // 'é' is one character and two bytes, so two such records exceed two one-byte-name records.
+    writeTools(dir, ['é', 'é'], { maxBytes: recordBytes() * 2 });
+    expect(tools(dir, 'tool-calls.jsonl.1')).toEqual(['é']);
+  });
+
+  test('a file left by an earlier process counts toward the limit', () => {
+    const dir = freshDir();
+    writeTools(dir, ['a']);
+    writeTools(dir, ['b'], { maxBytes: recordBytes() });
+    expect(tools(dir, 'tool-calls.jsonl.1')).toEqual(['a']);
+    expect(tools(dir, 'tool-calls.jsonl')).toEqual(['b']);
+  });
+
+  test('a second rotation replaces the earlier .1', () => {
+    const dir = freshDir();
+    writeTools(dir, ['a', 'b', 'c'], { maxBytes: recordBytes() });
+    expect(tools(dir, 'tool-calls.jsonl.1')).toEqual(['b']);
+    expect(tools(dir, 'tool-calls.jsonl')).toEqual(['c']);
+    expect(readdirSync(dir)).toHaveLength(2);
+  });
+
+  test('overridden filenames rotate under their own names', () => {
+    const dir = freshDir();
+    const log = createAuditLog({ logDir: dir, maxBytes: 1, toolCallsFile: 'calls.log', feedbackFile: 'notes.log' });
+    for (let i = 0; i < 2; i++) {
+      log.logToolCall({ tool: 'a', ok: true, duration_ms: 1 });
+      log.logFeedback({ goal: 'g', attempted: 'a', stuck_on: 's' });
+    }
+    expect(readdirSync(dir).sort()).toEqual(['calls.log', 'calls.log.1', 'notes.log', 'notes.log.1']);
+  });
+
+  test('a failed rename reports the error and still appends the record', () => {
+    const dir = freshDir();
+    mkdirSync(join(dir, 'tool-calls.jsonl.1')); // a file can't be renamed over a directory
+    const stderr = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      writeTools(dir, ['a', 'b'], { maxBytes: 1 });
+      expect(stderr).toHaveBeenCalledTimes(1);
+    } finally {
+      stderr.mockRestore();
+    }
+    expect(tools(dir, 'tool-calls.jsonl')).toEqual(['a', 'b']);
+  });
+
+  test('rejects a limit that is not a positive integer', () => {
+    for (const maxBytes of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => createAuditLog({ logDir: freshDir(), maxBytes })).toThrow(RangeError);
+    }
   });
 });
 

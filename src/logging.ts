@@ -4,7 +4,7 @@
 // error text, or feedback writes). Records written during an /mcp request name its caller (client
 // id, and the client's declared name). The caller supplies the log directory, mode, redacted field
 // names, and enable/suppress gates, so nothing here is tied to a particular server.
-import { mkdirSync, appendFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/server';
 import type { ToolResult } from './results.js';
@@ -32,6 +32,10 @@ export interface AuditLogConfig {
   // Filenames within logDir. Default: 'tool-calls.jsonl' and 'feedback.jsonl'.
   toolCallsFile?: string;
   feedbackFile?: string;
+  // Size limit in bytes for each JSONL file. A write that would take a file past it first renames the
+  // file to '<name>.1', replacing any earlier one, so each log keeps at most two generations.
+  // Default: files grow without limit.
+  maxBytes?: number;
   // Whether logging is on, evaluated live on each call so it can follow an env var. Default: on.
   enabled?: () => boolean;
   // When it returns true, records are formatted but never written to disk — for test runs.
@@ -87,6 +91,10 @@ export function createAuditLog(config: AuditLogConfig): AuditLogger {
   if (mode !== 'summary' && mode !== 'metadata') {
     throw new RangeError(`Audit log mode must be 'summary' or 'metadata', got ${String(mode)}`);
   }
+  const { maxBytes } = config;
+  if (maxBytes !== undefined && !(Number.isSafeInteger(maxBytes) && maxBytes > 0)) {
+    throw new RangeError(`Audit log maxBytes must be a positive integer, got ${String(maxBytes)}`);
+  }
   const toolCallsFile = config.toolCallsFile ?? 'tool-calls.jsonl';
   const feedbackFile = config.feedbackFile ?? 'feedback.jsonl';
   const redacted = new Set(config.redactedFields ?? []);
@@ -105,11 +113,28 @@ export function createAuditLog(config: AuditLogConfig): AuditLogger {
     dirEnsured = true; // even on failure: avoid retrying mkdir on every call
   }
 
+  // Moves a file aside when the next record would take it past maxBytes. An empty file stays put, so a
+  // record larger than the limit doesn't replace the previous generation with nothing. Failures are
+  // reported and swallowed: the record still gets appended to the oversized file.
+  function rotateIfFull(path: string, incomingBytes: number) {
+    if (maxBytes === undefined) return;
+    try {
+      const size = statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+      if (size === 0 || size + incomingBytes <= maxBytes) return;
+      renameSync(path, `${path}.1`);
+    } catch (error) {
+      console.error(`[log] failed to rotate ${path}:`, error);
+    }
+  }
+
   function appendJsonl(filename: string, record: Record<string, unknown>) {
     if (suppressWrites() || !enabled()) return false;
     ensureDir();
     try {
-      appendFileSync(join(config.logDir, filename), JSON.stringify(record) + '\n');
+      const path = join(config.logDir, filename);
+      const line = JSON.stringify(record) + '\n';
+      rotateIfFull(path, Buffer.byteLength(line));
+      appendFileSync(path, line);
       return true;
     } catch (error) {
       console.error(`[log] failed to write ${filename}:`, error);
