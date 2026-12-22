@@ -4,6 +4,10 @@ All notable changes to the kit are recorded here. The format follows [Keep a Cha
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-22
+
+To move a server from 0.1.0, pin `#v0.2.0`. A server that depends on `@modelcontextprotocol/server` itself needs 2.5.0 or later there too. No kit options were removed or renamed.
+
 ### Added
 
 - MIT license (`LICENSE`, `package.json`, and `README.md`).
