@@ -7,6 +7,12 @@ All notable changes to the kit are recorded here. The format follows [Keep a Cha
 ### Added
 
 - MIT license (`LICENSE`, `package.json`, and `README.md`).
+- A `bus` option on `createApp` for `subscriptions/listen` change notices: publish `resource_updated` or list-change events on it and every open stream that opted in receives them. Supplying it also declares resource subscriptions.
+- Servers can serve skills over MCP by calling a skills catalog's `attach(server)` in `registerTools`; the docs show how.
+
+### Changed
+
+- Requires `@modelcontextprotocol/server` and `@modelcontextprotocol/server-legacy` 2.5.0, which adds the skills extension.
 
 ## 0.1.0 - 2026-12-03
 
