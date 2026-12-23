@@ -4,6 +4,12 @@ All notable changes to the kit are recorded here. The format follows [Keep a Cha
 
 ## Unreleased
 
+## 0.2.2 - 2026-12-23
+
+### Added
+
+- Servers can now accept specific Cloudflare Access service tokens on `/mcp` by listing their Client IDs in `createAccessAuth`'s `serviceTokens` option. By default, the server accepts no service tokens.
+
 ## 0.2.1 - 2026-12-22
 
 ### Added

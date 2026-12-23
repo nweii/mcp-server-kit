@@ -11,9 +11,10 @@ export interface AccessAuthConfig {
   // The Access application's audience (AUD) tag, from the application's overview in the dashboard.
   // Tokens minted for any other Access application in the team are refused.
   audience: string;
-  // Scopes every Access caller holds. Access grants no scopes of its own, so a server that gates
-  // tools by scope declares here what a signed-in user gets.
+  // Scopes granted to every Access caller, including service tokens.
   scopes?: Array<string>;
+  // Client IDs of Access service tokens this server accepts. Defaults to none.
+  serviceTokens?: Array<string>;
 }
 
 // Header Access sets on every request it lets through to the origin.
@@ -31,6 +32,7 @@ interface AccessClaims {
   exp?: unknown;
   nbf?: unknown;
   email?: unknown;
+  common_name?: unknown;
   sub?: unknown;
   // Present on requests made with a Managed OAuth token: the client Access registered for that
   // connection.
@@ -90,6 +92,7 @@ async function verifyRequest(
   issuer: string,
   audience: string,
   scopes: Array<string>,
+  serviceTokens: ReadonlySet<string>,
   keyFor: (kid: string) => Promise<KeyObject | undefined>,
 ): Promise<AuthInfo | undefined> {
   const jwt = req.headers[ACCESS_JWT_HEADER];
@@ -115,9 +118,12 @@ async function verifyRequest(
   if (!audiences.includes(audience)) return undefined;
   if (typeof claims.exp !== 'number' || claims.exp + CLOCK_SKEW_SECONDS < now) return undefined;
   if (typeof claims.nbf === 'number' && claims.nbf - CLOCK_SKEW_SECONDS > now) return undefined;
-  // Managed OAuth and browser sign-ins both identify a user; service tokens carry no email and
-  // aren't a person, so they are refused here rather than given an identity.
-  if (typeof claims.email !== 'string' || !claims.email) return undefined;
+
+  if (typeof claims.email !== 'string' || !claims.email) {
+    const clientId = claims.common_name;
+    if (typeof clientId !== 'string' || !serviceTokens.has(clientId)) return undefined;
+    return { token: '', clientId, scopes: [...scopes], expiresAt: claims.exp, extra: { kind: 'access' } };
+  }
 
   // Each Managed OAuth connection is its own client, as each DCR client is under the kit's own auth.
   // A request without one (a browser session, `cloudflared access`) is named by the user instead.
@@ -131,18 +137,21 @@ async function verifyRequest(
   };
 }
 
-// Middleware for createApp's `authMiddleware`. A request through Access runs as an 'access' caller
-// carrying the signed-in user's email; anything else gets 403. It never answers with its own 401
-// challenge: Access owns sign-in, and a request without its JWT did not come through Access.
+// Middleware for createApp's `authMiddleware`. Signed-in users and listed service tokens run as
+// 'access' callers. Other requests get 403 without a 401 challenge because Access owns sign-in.
 export function createAccessAuth(config: AccessAuthConfig): RequestHandler {
   const issuer = teamUrl(config.teamDomain);
   const audience = config.audience.trim();
   if (!audience) throw new Error('createAccessAuth requires the Access application audience tag');
   const scopes = config.scopes ?? [];
+  const serviceTokens = new Set(config.serviceTokens);
+  for (const clientId of serviceTokens) {
+    if (!clientId.trim()) throw new Error('createAccessAuth requires a non-blank Client ID for each entry in serviceTokens');
+  }
   const keyFor = makeKeyStore(`${issuer}/cdn-cgi/access/certs`);
 
   return (req, res, next) => {
-    verifyRequest(req, issuer, audience, scopes, keyFor)
+    verifyRequest(req, issuer, audience, scopes, serviceTokens, keyFor)
       .catch(() => undefined)
       .then((info) => {
         if (!info) {
