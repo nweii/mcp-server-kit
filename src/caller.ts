@@ -6,20 +6,19 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AuthInfo } from '@modelcontextprotocol/server-legacy/auth';
 
 // How the caller authenticated: the configured OAuth client, a dynamically registered client, the
-// static bearer token, or a user signed in through Cloudflare Access. Each is a distinct identity, so
-// a log or a policy can tell them apart.
+// static bearer token, or Cloudflare Access (a signed-in user or a service token).
 export type CallerKind = 'static' | 'dynamic' | 'bearer' | 'access';
 
 export interface Caller {
-  // The client's id. For an 'access' caller, the client Access registered for the connection, or the
-  // user's email when the request carries no OAuth client (a browser session).
+  // For an 'access' caller, the OAuth client ID, the user's email for a session without OAuth,
+  // or the service token's Client ID.
   clientId: string;
   // The name a dynamically registered client declared for itself. Self-asserted, so it is a label
   // for people, never an identity to make decisions on.
   clientName?: string;
   kind: CallerKind;
-  // For an 'access' caller, the signed-in user as Access verified them: their email, and the stable
-  // id Access assigns (its `sub` claim), which survives an email change.
+  // A signed-in Access user's email and stable ID (the `sub` claim, which survives an email
+  // change). Service tokens have neither field.
   email?: string;
   userId?: string;
   // Scopes this connection was granted. Empty when the auth module declares no scopes.

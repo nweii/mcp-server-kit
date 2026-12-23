@@ -1,5 +1,4 @@
-// ABOUTME: createAccessAuth over HTTP: a request carrying a valid Access JWT runs as an 'access' caller,
-// and a missing, forged, expired, wrong-audience, or identity-less JWT is refused before /mcp.
+// ABOUTME: createAccessAuth over HTTP for signed-in users and explicitly allowed service tokens.
 import { afterEach, expect, test } from 'bun:test';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
@@ -10,6 +9,7 @@ import type { AccessAuthConfig, Caller } from '../src/index.js';
 import { freePort } from './helpers.js';
 
 const AUDIENCE = 'aud-tag-123';
+const SERVICE_TOKEN = { common_name: 'e367826f.access', sub: '', email: undefined };
 const servers: Array<Server> = [];
 afterEach(() => {
   for (const s of servers.splice(0)) s.close();
@@ -110,6 +110,51 @@ test('a request without an OAuth client is named by the user', async () => {
   });
 });
 
+test('a listed service token runs as its Client ID without a user', async () => {
+  const team = await fakeTeam();
+  const base = await protectedServer(team.issuer, { serviceTokens: ['another.access', SERVICE_TOKEN.common_name], scopes: ['notes:write'] });
+  expect(await callerOf(await callWhoami(base, team.mint(SERVICE_TOKEN)))).toEqual({
+    clientId: SERVICE_TOKEN.common_name,
+    kind: 'access',
+    scopes: ['notes:write'],
+  });
+});
+
+test('service tokens are refused by default', async () => {
+  const team = await fakeTeam();
+  const base = await protectedServer(team.issuer);
+  expect((await callWhoami(base, team.mint(SERVICE_TOKEN))).status).toBe(403);
+});
+
+test('a service token needs an exact Client ID match, the right audience, and a valid lifetime', async () => {
+  const team = await fakeTeam();
+  const base = await protectedServer(team.issuer, { serviceTokens: [SERVICE_TOKEN.common_name] });
+  const refused = [
+    team.mint({ ...SERVICE_TOKEN, common_name: 'other.access' }),
+    team.mint({ ...SERVICE_TOKEN, common_name: SERVICE_TOKEN.common_name.toUpperCase() }),
+    team.mint({ ...SERVICE_TOKEN, common_name: [SERVICE_TOKEN.common_name] }),
+    team.mint({ ...SERVICE_TOKEN, aud: ['another-app'] }),
+    team.mint({ ...SERVICE_TOKEN, exp: Math.floor(Date.now() / 1000) - 600 }),
+  ];
+  for (const jwt of refused) {
+    const res = await callWhoami(base, jwt);
+    expect(res.status).toBe(403);
+  }
+});
+
+test('a signed-in user takes precedence over a listed service token', async () => {
+  const team = await fakeTeam();
+  const base = await protectedServer(team.issuer, { serviceTokens: [SERVICE_TOKEN.common_name] });
+  const jwt = team.mint({ common_name: SERVICE_TOKEN.common_name });
+  expect(await callerOf(await callWhoami(base, jwt))).toEqual({
+    clientId: 'person@example.com',
+    kind: 'access',
+    email: 'person@example.com',
+    userId: 'user-1',
+    scopes: [],
+  });
+});
+
 test('signing keys are fetched once and reused', async () => {
   const team = await fakeTeam();
   const base = await protectedServer(team.issuer);
@@ -159,4 +204,11 @@ test('unknown key ids do not refetch keys within a minute of the last fetch', as
 test('createAccessAuth refuses an empty audience or team domain', () => {
   expect(() => createAccessAuth({ teamDomain: 'team.cloudflareaccess.com', audience: ' ' })).toThrow();
   expect(() => createAccessAuth({ teamDomain: '', audience: AUDIENCE })).toThrow();
+});
+
+test('createAccessAuth refuses a blank service token Client ID', () => {
+  for (const blank of ['', '  ']) {
+    const serviceTokens = [SERVICE_TOKEN.common_name, blank];
+    expect(() => createAccessAuth({ teamDomain: 'team.cloudflareaccess.com', audience: AUDIENCE, serviceTokens })).toThrow();
+  }
 });

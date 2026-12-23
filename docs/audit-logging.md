@@ -38,7 +38,7 @@ By default in `'summary'` mode, tool error text from both `isError: true` result
 
 Set `mode: 'metadata'` to record caller attribution and tool outcomes without writing inputs or error details:
 
-- **Kept fields.** Timestamp (`ts`), tool name (`tool`), success flag (`ok`), and duration in milliseconds (`duration_ms`). When caller information is present, records also include `client` and any client-declared `client_name`. For a Cloudflare Access request without a Managed OAuth client, `client` contains the signed-in user's email.
+- **Kept fields.** Timestamp (`ts`), tool name (`tool`), success flag (`ok`), and duration in milliseconds (`duration_ms`). When caller information is present, records also include `client` and any client-declared `client_name`. For Cloudflare Access, `client` contains the Managed OAuth client ID, the user's email for a session without OAuth, or the service token's Client ID.
 - **Omitted data.** Tool argument keys and values and all error text from both thrown errors and `isError: true` results are omitted for both `registerLogged` and direct `logToolCall` calls. Calls to `logFeedback` return `false` without writing to disk.
 
 ## Limit log size

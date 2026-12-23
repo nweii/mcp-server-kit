@@ -95,10 +95,10 @@ Every `/mcp` request runs in the context of its verified caller. `registerTools`
 
 | Field | Notes |
 | --- | --- |
-| `clientId` | The pre-registered client ID, a dynamically registered client's generated ID, or `static-bearer`. Behind Cloudflare Access, the client Access registered for the connection, or the user's email when the request has no OAuth client. |
+| `clientId` | The pre-registered client ID, a dynamically registered client's generated ID, or `static-bearer`. Behind Cloudflare Access, the OAuth client ID, the user's email for a session without OAuth, or the service token's Client ID. |
 | `clientName` | The name a dynamically registered client declared for itself. Because it is self-asserted, display it to people and avoid using it for access decisions. |
-| `kind` | `'static'` (pre-registered client), `'dynamic'` (DCR client), `'bearer'` (static bearer token), or `'access'` (signed in through Cloudflare Access). |
-| `email`, `userId` | Present only behind Cloudflare Access. Holds the signed-in user's email and the stable `sub` ID Access assigns them. |
+| `kind` | `'static'` (pre-registered client), `'dynamic'` (DCR client), `'bearer'` (static bearer token), or `'access'` (Cloudflare Access user or service token). |
+| `email`, `userId` | A signed-in Cloudflare Access user's email and stable `sub` ID. Both are absent for service tokens. |
 | `scopes` | The scopes granted to this connection. |
 
 Because tool registration runs on every request, you can expose different tools per caller. `runAsCaller(caller, fn)` runs `fn` under a given caller so tests can exercise per-caller logic without an HTTP round trip.
